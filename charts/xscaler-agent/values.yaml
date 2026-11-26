@@ -131,6 +131,35 @@ clusterAgent:
     limits: { memory: 512Mi }
   priorityClassName: ""
 
+# ---- Database agent (Deployment): database monitoring (singleton) -----------
+# Runs the database receivers (postgresql, mysql, ...) that the portal's
+# "Connect database" flow pushes over OpAMP, for databases in this cluster and
+# managed databases this cluster can reach (RDS, Aurora, ...). It reports
+# role=db, so database templates are assigned to {role: db, cluster: <name>}.
+# Off by default: turn it on in the clusters whose databases you monitor.
+#
+# One replica with the Recreate strategy. Its OpAMP identity is
+# "<clusterName>/db", so two pods of a rolling update would share one agent id
+# and both query every database; Recreate stops the old pod first.
+dbAgent:
+  enabled: false
+  name: db
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  priorityClassName: ""
+  # Database passwords kept in this cluster instead of in xscaler. Each entry
+  # mounts one key of an existing Secret read-only at
+  #   /etc/xscaler/db/<name>/password
+  # which a pushed config reads as ${file:/etc/xscaler/db/<name>/password}.
+  # The agent reports the names (db_credentials label) so the portal can offer
+  # them. Passwords stored in xscaler instead need nothing here.
+  #   credentials:
+  #     - name: cart-db              # lowercase letters, digits and '-'
+  #       secretName: cart-db-monitor
+  #       key: password              # optional, default "password"
+  credentials: []
+
 # RBAC needed by the usual k8s receivers (kubeletstats, k8s_cluster,
 # k8sobjects/events). Created cluster-wide; disable to bring your own.
 rbac:

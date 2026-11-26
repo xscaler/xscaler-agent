@@ -242,6 +242,40 @@ helm install xscaler charts/xscaler-agent \
 The chart then keeps `reports_remote_config`, omits `xscaler.distribution`, and
 the node agent uses `<tag>-ebpf` when `nodeAgent.ebpf.enabled` is true.
 
+#### Database agent
+
+`dbAgent.enabled=true` adds a third workload, a Deployment that reports
+`role: db`. It runs the database receivers the portal's "Connect database"
+flow assigns to `{role: db, cluster: <clusterName>}`, for databases in the
+cluster and for managed databases the cluster can reach (RDS, Aurora, ...).
+It is off by default.
+
+It always runs one replica with the `Recreate` strategy. Its OpAMP identity is
+`"<clusterName>/db"`, so a second pod during a rolling update would be the same
+agent querying every database twice.
+
+Database passwords can stay in the cluster. Each `dbAgent.credentials` entry
+mounts one key of an existing Secret, read-only and readable only by the
+collector's group, at `/etc/xscaler/db/<name>/password`:
+
+```sh
+kubectl -n xscaler create secret generic cart-db-monitor --from-literal=password='...'
+helm upgrade xscaler charts/xscaler-agent --reuse-values \
+  --set dbAgent.enabled=true \
+  --set 'dbAgent.credentials[0].name=cart-db' \
+  --set 'dbAgent.credentials[0].secretName=cart-db-monitor'
+```
+
+A pushed config reads it as `${file:/etc/xscaler/db/cart-db/password}`. The
+agent reports the mounted names as `db_credentials: "cart-db"` (names only),
+so the portal can offer them. Passwords stored in xscaler instead arrive as
+`${secret:NAME}` references, which agent-api fills in when it pushes the
+config, and need nothing here.
+
+The database agent shares the chart's service account and ClusterRole, which
+already let it list pods, services and endpoints for database discovery. It
+cannot read Secrets through the API.
+
 ### Images
 
 ```
@@ -334,6 +368,8 @@ writes it to `persistent_state.yaml` before the supervisor starts:
 - **Node agent (DaemonSet)** — identity is `"<clusterName>/<nodeName>"`
   (`spec.nodeName` via the Downward API), 1:1 with the DaemonSet pod.
 - **Cluster agent (Deployment)** — identity is `"<clusterName>/<role>"`.
+- **Database agent (Deployment)** — identity is `"<clusterName>/db"`, the same
+  rule as the cluster agent.
 
 Same identity → same UID → the existing fleet row flips offline→online on
 restart, and no ghost is created. There's no namespace/salt to configure:

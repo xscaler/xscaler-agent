@@ -40,6 +40,32 @@ jobs:
             --set nodeAgent.ebpf.enabled=true \
             --set nodeAgent.traces.enabled=true >/dev/null
 
+      - name: Template (database agent)
+        run: |
+          out=$(helm template ci charts/xscaler-agent \
+            --set enrollmentToken=xse_ci \
+            --set dbAgent.enabled=true \
+            --set 'dbAgent.credentials[0].name=cart-db' \
+            --set 'dbAgent.credentials[0].secretName=cart-db-monitor' \
+            --set 'dbAgent.credentials[1].name=orders-db' \
+            --set 'dbAgent.credentials[1].secretName=orders-db-monitor' \
+            --set 'dbAgent.credentials[1].key=pw')
+          grep -q 'role: "db"' <<<"$out"
+          grep -q 'db_credentials: "cart-db,orders-db"' <<<"$out"
+          grep -q 'mountPath: /etc/xscaler/db/orders-db' <<<"$out"
+          grep -q 'type: Recreate' <<<"$out"
+
+      - name: Template (database agent rejects a bad credential name)
+        run: |
+          if helm template ci charts/xscaler-agent \
+            --set enrollmentToken=xse_ci \
+            --set dbAgent.enabled=true \
+            --set 'dbAgent.credentials[0].name=Cart_DB' \
+            --set 'dbAgent.credentials[0].secretName=x' >/dev/null 2>&1; then
+            echo "expected the chart to reject dbAgent.credentials[0].name=Cart_DB" >&2
+            exit 1
+          fi
+
       - name: Template (kube-state-metrics)
         run: |
           helm template ci charts/xscaler-agent \
