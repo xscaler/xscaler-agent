@@ -276,6 +276,14 @@ The database agent shares the chart's service account and ClusterRole, which
 already let it list pods, services and endpoints for database discovery. It
 cannot read Secrets through the API.
 
+An HA cluster connected with "Monitor every member" (a CloudNativePG,
+Zalando or Bitnami cluster, or any StatefulSet) is monitored pod by pod: the
+pushed config's `k8s_observer` watches pods and a `receiver_creator` connects
+to each one named `<prefix>` or `<prefix>-<n>` at its IP, as members come and
+go, so a new replica is picked up without a config change. The watch needs
+`rbac.create=true`, the default; with RBAC brought in by hand, the ClusterRole
+must allow `get`, `list` and `watch` on pods.
+
 ### Images
 
 ```
