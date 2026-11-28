@@ -21,3 +21,15 @@ data:
   supervisor.yaml: |
     {{- include "xscaler-agent.supervisorConfig" (dict "ctx" . "role" .Values.clusterAgent.name) | nindent 4 }}
 {{- end }}
+{{- if .Values.dbAgent.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "xscaler-agent.fullname" . }}-{{ .Values.dbAgent.name }}
+  labels:
+    {{- include "xscaler-agent.labels" . | nindent 4 }}
+data:
+  supervisor.yaml: |
+    {{- include "xscaler-agent.supervisorConfig" (dict "ctx" . "role" .Values.dbAgent.name) | nindent 4 }}
+{{- end }}

@@ -94,6 +94,30 @@ since a parent template can't call a subchart's defines.
 {{- end -}}
 {{- end -}}
 
+{{/*
+dbAgent.credentials, validated and defaulted, as a YAML list of
+{name, secretName, key}. A name becomes a volume name and a path segment, so
+it must be a DNS label short enough for "db-cred-<name>" (63 chars), and
+unique. Read back with fromYamlArray.
+*/}}
+{{- define "xscaler-agent.dbCredentials" -}}
+{{- $out := list -}}
+{{- $seen := dict -}}
+{{- range $i, $c := (.Values.dbAgent.credentials | default list) -}}
+{{- $name := toString (required (printf "dbAgent.credentials[%d].name is required" $i) $c.name) -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,53}[a-z0-9])?$" $name) -}}
+{{- fail (printf "dbAgent.credentials[%d].name %q: use lowercase letters, digits and '-', start and end with a letter or digit, at most 55 characters" $i $name) -}}
+{{- end -}}
+{{- if hasKey $seen $name -}}
+{{- fail (printf "dbAgent.credentials: name %q is listed twice" $name) -}}
+{{- end -}}
+{{- $_ := set $seen $name true -}}
+{{- $secret := toString (required (printf "dbAgent.credentials[%d].secretName is required" $i) $c.secretName) -}}
+{{- $out = append $out (dict "name" $name "secretName" $secret "key" (toString ($c.key | default "password"))) -}}
+{{- end -}}
+{{- toYaml $out -}}
+{{- end -}}
+
 {{/* host:port a pushed prometheus receiver should scrape kube-state-metrics at */}}
 {{- define "xscaler-agent.ksmEndpoint" -}}
 {{- $ksm := include "xscaler-agent.ksmValues" . | fromYaml -}}
@@ -172,6 +196,17 @@ agent:
       # values.yaml cannot contradict what is actually deployed.
       kube_state_metrics: "true"
       kube_state_metrics_endpoint: {{ include "xscaler-agent.ksmEndpoint" $ctx | quote }}
+      {{- end }}
+      {{- if eq $role $ctx.Values.dbAgent.name }}
+      {{- $names := list }}
+      {{- range (include "xscaler-agent.dbCredentials" $ctx | fromYamlArray) }}
+      {{- $names = append $names .name }}
+      {{- end }}
+      {{- if $names }}
+      # The credentials mounted at /etc/xscaler/db/<name>/password, so the
+      # portal can offer them for a database this agent monitors. Names only.
+      db_credentials: {{ join "," $names | quote }}
+      {{- end }}
       {{- end }}
 
 storage:

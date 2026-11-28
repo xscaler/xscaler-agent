@@ -1,0 +1,81 @@
+{{- if .Values.dbAgent.enabled }}
+{{- $creds := include "xscaler-agent.dbCredentials" . | fromYamlArray }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "xscaler-agent.fullname" . }}-{{ .Values.dbAgent.name }}
+  labels:
+    {{- include "xscaler-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ .Values.dbAgent.name }}
+spec:
+  # Fixed at one: the OpAMP identity is "<clusterName>/<role>", so a second pod
+  # would be the same agent querying every database twice.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: {{ .Values.dbAgent.name }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include "xscaler-agent.supervisorConfig" (dict "ctx" . "role" .Values.dbAgent.name) | sha256sum }}
+      labels:
+        {{- include "xscaler-agent.labels" . | nindent 8 }}
+        app.kubernetes.io/component: {{ .Values.dbAgent.name }}
+    spec:
+      serviceAccountName: {{ include "xscaler-agent.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.dbAgent.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- if $creds }}
+      # Secret files are root-owned; group 10001 (the image's opampsupervisor
+      # group) lets the collector read them at mode 0440 and nothing else can.
+      securityContext:
+        fsGroup: 10001
+      {{- end }}
+      initContainers:
+        {{- include "xscaler-agent.identityInit" (dict "ctx" . "role" .Values.dbAgent.name "nodeScoped" false) | nindent 8 }}
+      containers:
+        - name: supervisor
+          image: {{ include "xscaler-agent.clusterImage" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["--config", "/etc/supervisor/supervisor.yaml"]
+          env:
+            - name: XSCALER_ENROLLMENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "xscaler-agent.secretName" . }}
+                  key: {{ .Values.existingSecret.key }}
+            - name: K8S_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            {{- toYaml .Values.dbAgent.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/supervisor }
+            - { name: storage, mountPath: {{ .Values.storageDir | quote }} }
+            {{- range $creds }}
+            - { name: db-cred-{{ .name }}, mountPath: /etc/xscaler/db/{{ .name }}, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "xscaler-agent.fullname" . }}-{{ .Values.dbAgent.name }}
+        - name: storage
+          emptyDir: {}
+        {{- range $creds }}
+        - name: db-cred-{{ .name }}
+          secret:
+            secretName: {{ .secretName }}
+            defaultMode: 0440
+            items:
+              - { key: {{ .key | quote }}, path: password }
+        {{- end }}
+{{- end }}
