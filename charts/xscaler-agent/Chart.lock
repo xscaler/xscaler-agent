@@ -2,5 +2,8 @@ dependencies:
 - name: kube-state-metrics
   repository: oci://ghcr.io/prometheus-community/charts
   version: 8.5.0
-digest: sha256:920328d0cdbbdedd92578689cfacedd9472cec843e8c5bb6299132a45245c5ef
-generated: "2026-09-24T11:56:30.833859+03:00"
+- name: opencost
+  repository: oci://ghcr.io/opencost/charts
+  version: 2.5.35
+digest: sha256:4f26cea4407e87eea3ab8e47c36674d34b514523077cea6311b50a126b9b877a
+generated: "2026-12-04T14:42:20.468554Z"
