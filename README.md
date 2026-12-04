@@ -387,9 +387,25 @@ writes it to `persistent_state.yaml` before the supervisor starts:
 Same identity → same UID → the existing fleet row flips offline→online on
 restart, and no ghost is created. There's no namespace/salt to configure:
 `clusterName` makes the identity globally unique (agent-api partitions rows by
-`(org, instance_uid)`), so **set `clusterName` distinctly per cluster** —
-otherwise two clusters left at the default would derive colliding UIDs. See
+`(org, instance_uid)`), so **name each cluster distinctly** — otherwise two
+clusters left at the default would derive colliding UIDs. An empty
+`clusterName` (the default) takes the `cluster` label, which the portal's
+Connect cluster sets to the cluster's name, and only then `kubernetes`. See
 `charts/xscaler-agent/values.yaml`.
+
+Before 0.11.0 the default was `kubernetes` whatever the `cluster` label said,
+so a cluster installed with only `labels.cluster` set changes identity on
+upgrade: its agents enroll again under the new UIDs, and the old fleet rows go
+offline.
+
+### Scheduling
+
+The cluster agent, database agent, kube-state-metrics and OpenCost tolerate
+GKE's taint on Arm nodes (`kubernetes.io/arch=arm64:NoSchedule`) by default:
+every image the chart runs is built for amd64 and arm64, and on an all-Arm
+cluster (t2a, c4a) nothing would schedule them otherwise. The node agent
+tolerates every taint. `clusterAgent` and `dbAgent` also take `nodeSelector`
+and `affinity`.
 
 ### Hosts: packages and MSI
 

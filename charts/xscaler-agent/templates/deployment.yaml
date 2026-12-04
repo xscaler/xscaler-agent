@@ -28,6 +28,18 @@ spec:
       {{- with .Values.clusterAgent.priorityClassName }}
       priorityClassName: {{ . }}
       {{- end }}
+      {{- with .Values.clusterAgent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.clusterAgent.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.clusterAgent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       initContainers:
         {{- include "xscaler-agent.identityInit" (dict "ctx" . "role" .Values.clusterAgent.name "nodeScoped" false) | nindent 8 }}
       containers:

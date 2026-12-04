@@ -94,7 +94,7 @@ spec:
             - name: OTEL_EBPF_KUBE_METADATA_ENABLE
               value: "true"
             - name: OTEL_EBPF_KUBE_CLUSTER_NAME
-              value: {{ .Values.nodeAgent.ebpf.clusterName | default .Values.clusterName | default "kubernetes" | quote }}
+              value: {{ .Values.nodeAgent.ebpf.clusterName | default (include "xscaler-agent.clusterName" .) | quote }}
             {{- end }}
           {{- $res := .Values.nodeAgent.resources }}
           {{- if and .Values.nodeAgent.ebpf.enabled .Values.nodeAgent.ebpf.resources }}

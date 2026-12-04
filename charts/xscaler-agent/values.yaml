@@ -46,7 +46,10 @@ labels:
 # Supervisor storage dir (inside the container; ephemeral emptyDir).
 storageDir: /var/lib/opampsupervisor
 
-clusterName: "kubernetes"
+# The cluster's name, in each agent's identity and inventory. Empty => the
+# `cluster` label below, else "kubernetes". Give every cluster its own: agents
+# of two clusters with the same name in one organization share identities.
+clusterName: ""
 
 instanceUid:
   image: "alpine:3.20"
@@ -130,6 +133,14 @@ clusterAgent:
     requests: { cpu: 50m, memory: 128Mi }
     limits: { memory: 512Mi }
   priorityClassName: ""
+  # Where it runs. The default tolerates GKE's taint on Arm nodes
+  # (kubernetes.io/arch=arm64:NoSchedule), which only keeps single-arch images
+  # off them: every image this chart runs is built for amd64 and arm64, and on
+  # an all-Arm cluster (t2a, c4a) nothing else would schedule it.
+  nodeSelector: {}
+  affinity: {}
+  tolerations:
+    - { key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule }
 
 # ---- Database agent (Deployment): database monitoring (singleton) -----------
 # Runs the database receivers (postgresql, mysql, ...) that the portal's
@@ -148,6 +159,14 @@ dbAgent:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 1Gi }
   priorityClassName: ""
+  # Where it runs, as for the cluster agent. The default tolerates GKE's taint on Arm nodes
+  # (kubernetes.io/arch=arm64:NoSchedule), which only keeps single-arch images
+  # off them: every image this chart runs is built for amd64 and arm64, and on
+  # an all-Arm cluster (t2a, c4a) nothing else would schedule it.
+  nodeSelector: {}
+  affinity: {}
+  tolerations:
+    - { key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule }
   # Database passwords kept in this cluster instead of in xscaler. Each entry
   # mounts one key of an existing Secret read-only at
   #   /etc/xscaler/db/<name>/password
@@ -212,6 +231,9 @@ kube-state-metrics:
   # the portal shows per node. KSM exports no labels unless allowed here.
   metricLabelsAllowlist:
     - nodes=[node.kubernetes.io/instance-type,topology.kubernetes.io/zone]
+  # GKE's Arm node taint, as for the cluster agent: the image is multi-arch.
+  tolerations:
+    - { key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule }
 
 # ---- OpenCost (subchart, on by default) --------------------------------------
 # What the cluster costs: each container's allocation and each node's and
@@ -247,6 +269,9 @@ opencost:
       resources:
         requests: { cpu: 10m, memory: 128Mi }
         limits: { memory: 1Gi }
+    # GKE's Arm node taint, as for the cluster agent: the image is multi-arch.
+    tolerations:
+      - { key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule }
     # Off: the agent ships the metrics; nothing needs OpenCost's UI or its
     # MCP server, and each is one more port open in the cluster.
     ui:
