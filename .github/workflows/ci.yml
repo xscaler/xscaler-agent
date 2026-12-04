@@ -68,9 +68,24 @@ jobs:
 
       - name: Template (kube-state-metrics)
         run: |
-          helm template ci charts/xscaler-agent \
+          out=$(helm template ci charts/xscaler-agent \
             --set enrollmentToken=xse_ci \
-            --set kube-state-metrics.enabled=true >/dev/null
+            --set kube-state-metrics.enabled=true)
+          grep -q 'metric-labels-allowlist=nodes=\[node.kubernetes.io/instance-type,topology.kubernetes.io/zone\]' <<<"$out"
+
+      - name: Template (OpenCost on by default, off on request)
+        run: |
+          out=$(helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci)
+          # On by default, reading the cluster itself (no Prometheus), its UI and MCP server off.
+          grep -q 'name: ci-opencost' <<<"$out"
+          grep -A1 'name: COLLECTOR_DATA_SOURCE_ENABLED' <<<"$out" | grep -q '"true"'
+          grep -A1 'name: MCP_SERVER_ENABLED' <<<"$out" | grep -q '"false"'
+          # The label and port the cluster agent's scrape keeps.
+          grep -q 'app.kubernetes.io/name: opencost' <<<"$out"
+          if helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci --set opencost.enabled=false | grep -q opencost; then
+            echo "expected opencost.enabled=false to leave OpenCost out" >&2
+            exit 1
+          fi
 
   actions:
     runs-on: ubuntu-24.04

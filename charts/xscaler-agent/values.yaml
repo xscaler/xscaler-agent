@@ -208,3 +208,64 @@ kube-state-metrics:
       # The collector scrapes via a pushed prometheus receiver, not the
       # Prometheus Operator — no ServiceMonitor wanted.
       enabled: false
+  # Node labels kube_node_labels carries: the instance type and zone, which
+  # the portal shows per node. KSM exports no labels unless allowed here.
+  metricLabelsAllowlist:
+    - nodes=[node.kubernetes.io/instance-type,topology.kubernetes.io/zone]
+
+# ---- OpenCost (subchart, on by default) --------------------------------------
+# What the cluster costs: each container's allocation and each node's and
+# volume's price, as Prometheus metrics. The portal's Kubernetes Cost tab is
+# built from them. It runs beside the agents in the release's namespace.
+#
+# Like kube-state-metrics, the chart installs the target only: the cluster
+# agent's pushed config scrapes any Service labelled
+# app.kubernetes.io/name=opencost and keeps only its cost metrics. So run one
+# OpenCost per cluster: if the cluster has its own already, set
+# `opencost.enabled=false`, or both are scraped and costs count twice.
+#
+# It reads the cluster itself (the Collector DataSource), so it needs no
+# Prometheus. Prices: on EKS and AKS the cloud's public list prices, with no
+# credentials; on GKE the pricing API needs an API key
+# (`opencost.opencost.exporter.cloudProviderApiKey`); anywhere else there is
+# no price list, so turn on `opencost.opencost.customPricing.enabled` for the
+# rates below. Custom pricing replaces a cloud's list prices, so leave it off
+# on EKS, AKS and GKE.
+#
+# Every key under `opencost:` except `enabled` belongs to the upstream chart:
+# https://github.com/opencost/opencost-helm-chart/tree/main/charts/opencost
+opencost:
+  # Gates the dependency (Chart.yaml `condition`). Not an upstream key.
+  enabled: true
+  opencost:
+    exporter:
+      # The cluster's name in OpenCost's own API; the agent's metrics carry
+      # clusterName regardless. Set it to the same name.
+      defaultClusterId: "kubernetes"
+      collectorDataSource:
+        enabled: true
+      resources:
+        requests: { cpu: 10m, memory: 128Mi }
+        limits: { memory: 1Gi }
+    # Off: the agent ships the metrics; nothing needs OpenCost's UI or its
+    # MCP server, and each is one more port open in the cluster.
+    ui:
+      enabled: false
+    mcp:
+      enabled: false
+    customPricing:
+      enabled: false
+      provider: custom
+      # OpenCost's documented on-prem defaults: per core-hour, per GiB-hour of
+      # memory and per GiB-hour of storage. Put in your own.
+      costModel:
+        description: OpenCost default on-prem rates
+        CPU: "0.031611"
+        spotCPU: "0.006655"
+        RAM: "0.004237"
+        spotRAM: "0.000892"
+        GPU: "0.95"
+        storage: "0.00005479452"
+        zoneNetworkEgress: "0.01"
+        regionNetworkEgress: "0.01"
+        internetNetworkEgress: "0.12"

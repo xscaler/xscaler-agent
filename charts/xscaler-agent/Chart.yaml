@@ -28,9 +28,17 @@ maintainers:
 # subchart's own name, so `--set kube-state-metrics.enabled=true` is what
 # turns it on. Pinned exactly: a floating range would let a chart bump ride
 # in on an unrelated release.
+#
+# OpenCost, on by default (see the `opencost` block in values.yaml): the
+# cluster's cost by namespace, workload, pod and node, which the cluster
+# agent scrapes. `--set opencost.enabled=false` leaves it out.
 
 dependencies:
   - name: kube-state-metrics
     version: "8.5.0"
     repository: oci://ghcr.io/prometheus-community/charts
     condition: kube-state-metrics.enabled
+  - name: opencost
+    version: "2.5.35"
+    repository: oci://ghcr.io/opencost/charts
+    condition: opencost.enabled

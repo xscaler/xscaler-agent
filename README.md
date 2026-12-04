@@ -260,11 +260,16 @@ collector's group, at `/etc/xscaler/db/<name>/password`:
 
 ```sh
 kubectl -n xscaler create secret generic cart-db-monitor --from-literal=password='...'
-helm upgrade xscaler charts/xscaler-agent --reuse-values \
+helm upgrade xscaler charts/xscaler-agent --reset-then-reuse-values \
   --set dbAgent.enabled=true \
   --set 'dbAgent.credentials[0].name=cart-db' \
   --set 'dbAgent.credentials[0].secretName=cart-db-monitor'
 ```
+
+Upgrade with `--reset-then-reuse-values` (Helm 3.14+), not `--reuse-values`:
+the latter also keeps the installed chart's *defaults*, so a newer chart's
+additions (the OpenCost subchart's settings, below) are missing and it comes
+up with its upstream defaults.
 
 A pushed config reads it as `${file:/etc/xscaler/db/cart-db/password}`. The
 agent reports the mounted names as `db_credentials: "cart-db"` (names only),
@@ -591,6 +596,51 @@ That's the whole setup — no `helm repo add`. The dependency is declared as an
 without the repo being in your local list. The version is pinned in `Chart.yaml`
 and locked in `Chart.lock` — `dependency build` honours the lock, while
 `dependency update` re-resolves it and is what you want when bumping the pin.
+
+## OpenCost (subchart, on by default)
+
+The chart installs [OpenCost](https://www.opencost.io) beside the agents, so a
+cluster's cost by namespace, workload, pod and node comes with the same
+`helm install`. It is **on by default**; `--set opencost.enabled=false` leaves
+it out.
+
+As with kube-state-metrics, the chart installs the target only. The cluster
+agent's pushed config scrapes any Service labelled
+`app.kubernetes.io/name=opencost` and keeps only the cost metrics (OpenCost
+re-exports kube-state-metrics series, which would otherwise count twice). So
+run **one OpenCost per cluster**: if the cluster runs its own already, set
+`opencost.enabled=false`, or both are scraped and every cost doubles.
+
+OpenCost reads the cluster itself (its Collector DataSource), so it needs no
+Prometheus. Its UI and MCP server are off. Prices:
+
+| Where | Prices | Set |
+| --- | --- | --- |
+| EKS, AKS | the cloud's public list prices | nothing |
+| GKE | Google Cloud's list prices, through its pricing API | `opencost.opencost.exporter.cloudProviderApiKey` (an API key for the Cloud Billing API) |
+| anywhere else | no price list: the rates in `values.yaml` (OpenCost's documented on-prem defaults) | `opencost.opencost.customPricing.enabled=true`, and `opencost.opencost.customPricing.costModel` for your own rates |
+
+Custom pricing replaces a cloud's list prices, so leave it off on EKS, AKS and
+GKE. Set `opencost.opencost.exporter.defaultClusterId` to the cluster's name
+(the portal's install command sets it to the release name).
+
+```sh
+helm install xscaler oci://ghcr.io/xscaler/charts/xscaler-agent \
+  --set enrollmentToken=xse_... \
+  --set labels.cluster=lab \
+  --set opencost.opencost.exporter.defaultClusterId=lab \
+  --set opencost.opencost.customPricing.enabled=true
+```
+
+Every key under `opencost:` except `enabled` belongs to
+[the upstream chart](https://github.com/opencost/opencost-helm-chart/tree/main/charts/opencost).
+Like kube-state-metrics it is vendored into the published chart, and a clone
+fetches it with `helm dependency build charts/xscaler-agent`.
+
+The chart's kube-state-metrics also exports two node labels through
+`metricLabelsAllowlist`, `node.kubernetes.io/instance-type` and
+`topology.kubernetes.io/zone`, as `kube_node_labels`: each node's instance
+type, and its zone where the provider ID names none.
 
 ## eBPF (OBI)
 

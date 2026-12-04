@@ -3,6 +3,7 @@ xscaler-agent "{{ .Release.Name }}" installed in namespace "{{ .Release.Namespac
 OpAMP endpoint : {{ .Values.opampEndpoint }}
 Node agent     : {{ if .Values.nodeAgent.enabled }}DaemonSet {{ include "xscaler-agent.fullname" . }}-{{ .Values.nodeAgent.name }}{{ else }}disabled{{ end }}
 Cluster agent  : {{ if .Values.clusterAgent.enabled }}Deployment {{ include "xscaler-agent.fullname" . }}-{{ .Values.clusterAgent.name }} ({{ .Values.clusterAgent.replicas }} replica){{ else }}disabled{{ end }}
+OpenCost       : {{ if .Values.opencost.enabled }}Deployment {{ .Release.Name }}-opencost (prices {{ if .Values.opencost.opencost.customPricing.enabled }}from the custom rates{{ else }}from the cloud's list{{ end }}){{ else }}disabled{{ end }}
 Database agent : {{ if .Values.dbAgent.enabled }}Deployment {{ include "xscaler-agent.fullname" . }}-{{ .Values.dbAgent.name }} (1 replica, role={{ .Values.dbAgent.name }}){{ else }}disabled{{ end }}
 
 Verify enrollment:
