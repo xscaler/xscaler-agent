@@ -82,6 +82,9 @@ jobs:
           grep -A1 'name: MCP_SERVER_ENABLED' <<<"$out" | grep -q '"false"'
           # The label and port the cluster agent's scrape keeps.
           grep -q 'app.kubernetes.io/name: opencost' <<<"$out"
+          # A writable /var/configs: without it OpenCost cannot keep the cloud's
+          # price list and prices everything at its built-in defaults.
+          grep -A1 'mountPath: /var/configs' <<<"$out" | grep -q 'name: opencost-configs'
           if helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci --set opencost.enabled=false | grep -q opencost; then
             echo "expected opencost.enabled=false to leave OpenCost out" >&2
             exit 1

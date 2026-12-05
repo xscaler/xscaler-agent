@@ -259,6 +259,9 @@ kube-state-metrics:
 opencost:
   # Gates the dependency (Chart.yaml `condition`). Not an upstream key.
   enabled: true
+  # The exporter's writable /var/configs (opencost.exporter.extraVolumeMounts).
+  extraVolumes:
+    - { name: opencost-configs, emptyDir: {} }
   opencost:
     exporter:
       # The cluster's name in OpenCost's own API; the agent's metrics carry
@@ -269,6 +272,13 @@ opencost:
       resources:
         requests: { cpu: 10m, memory: 128Mi }
         limits: { memory: 1Gi }
+      # OpenCost keeps the cloud's price list (and its pricing settings) in
+      # /var/configs. The image has no such directory and its root filesystem
+      # is not writable, so without this mount the download fails ("mkdir
+      # /var/configs: permission denied") and every node and volume is priced
+      # at OpenCost's built-in defaults instead of the cloud's list prices.
+      extraVolumeMounts:
+        - { name: opencost-configs, mountPath: /var/configs }
     # GKE's Arm node taint, as for the cluster agent: the image is multi-arch.
     tolerations:
       - { key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule }
