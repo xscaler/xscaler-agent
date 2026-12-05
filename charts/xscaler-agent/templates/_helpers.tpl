@@ -36,7 +36,11 @@ one-off (e.g. a locally built dev tag).
 OBI, supervisor 0.163+), empty for the legacy xscaler-agent images.
 */}}
 {{- define "xscaler-agent.collectorImage" -}}
-{{- if hasSuffix "/xscaler-collector" .Values.image.repository -}}true{{- end -}}
+{{- $flavor := .Values.image.flavor | default "" -}}
+{{- if eq $flavor "collector" -}}true
+{{- else if eq $flavor "legacy" -}}
+{{- else if not (hasSuffix "/xscaler-agent" .Values.image.repository) -}}true
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -187,6 +191,11 @@ agent:
       # (the cluster Deployment has no such var), and placed after the user
       # labels so values.yaml cannot contradict the pod spec.
       node_ip: "true"
+      # The node's IP (status.hostIP), resolved by the supervisor from the pod's
+      # env when it loads this file. agent-api renders the kubelet endpoint of
+      # a pushed config from its address family: "https://[ip]:10250" for IPv6,
+      # "https://ip:10250" for IPv4. No one literal form parses on both.
+      k8s.node.ip: "${env:K8S_NODE_IP}"
       {{- end }}
       {{- if and (eq $role $ctx.Values.clusterAgent.name) (dig "enabled" false (default dict (index $ctx.Values "kube-state-metrics"))) }}
       # Capability flag: this release installs the kube-state-metrics subchart,
@@ -196,6 +205,11 @@ agent:
       # values.yaml cannot contradict what is actually deployed.
       kube_state_metrics: "true"
       kube_state_metrics_endpoint: {{ include "xscaler-agent.ksmEndpoint" $ctx | quote }}
+      {{- end }}
+      {{- if and (eq $role $ctx.Values.clusterAgent.name) (dig "enabled" false (default dict (index $ctx.Values "opencost"))) }}
+      # This release's OpenCost, so the cluster agent scrapes only it: with a
+      # second OpenCost in the cluster every cost would count twice.
+      opencost_endpoint: {{ include "xscaler-agent.opencostEndpoint" $ctx | quote }}
       {{- end }}
       {{- if eq $role $ctx.Values.dbAgent.name }}
       {{- $names := list }}
@@ -226,11 +240,18 @@ echo "derived OpAMP instance_uid=$uid identity=$XSCALER_AGENT_IDENTITY"
 {{- $role := .role -}}
 {{- $cluster := include "xscaler-agent.clusterName" $ctx -}}
 - name: derive-instance-uid
-  image: {{ $ctx.Values.instanceUid.image | quote }}
+  {{- /* The agent image itself (Alpine, with sh, sha256sum and sed), so the
+  init step needs no second registry: no Docker Hub, and one image to mirror.
+  Legacy images may lack a shell, so they keep a separate one. */}}
+  image: {{ $ctx.Values.instanceUid.image | default (ternary (include "xscaler-agent.clusterImage" $ctx) "alpine:3.21" (eq (include "xscaler-agent.collectorImage" $ctx) "true")) | quote }}
   imagePullPolicy: {{ $ctx.Values.image.pullPolicy }}
   securityContext:
     runAsUser: 10001
     runAsGroup: 10001
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    capabilities: { drop: [ALL] }
+    seccompProfile: { type: RuntimeDefault }
   command: ["/bin/sh", "-c"]
   args:
     - |
@@ -262,3 +283,65 @@ identity ("<cluster>/<role>", "<cluster>/<node>"), so two clusters left at
 {{- define "xscaler-agent.clusterName" -}}
 {{- .Values.clusterName | default (get (default dict .Values.labels) "cluster") | default "kubernetes" -}}
 {{- end -}}
+
+{{/*
+Proxy and extra environment for every agent container. HTTP(S)_PROXY are
+read by the OpAMP client and by every exporter; NO_PROXY always keeps
+in-cluster traffic (Services, the API server) direct. The node agent adds its
+own node's IP so kubeletstats is never sent through the proxy.
+*/}}
+{{- define "xscaler-agent.proxyEnv" -}}
+{{- $ctx := .ctx -}}
+{{- $p := $ctx.Values.proxy | default dict -}}
+{{- if or $p.httpProxy $p.httpsProxy -}}
+{{- $no := list ".svc" ".cluster.local" "localhost" "127.0.0.1" "::1" "kubernetes.default.svc" -}}
+{{- if .node }}{{- $no = append $no "$(K8S_NODE_IP)" -}}{{- end -}}
+{{- with $p.noProxy }}{{- $no = append $no . -}}{{- end -}}
+{{- with $p.httpProxy }}
+- { name: HTTP_PROXY, value: {{ . | quote }} }
+- { name: http_proxy, value: {{ . | quote }} }
+{{- end }}
+{{- with $p.httpsProxy }}
+- { name: HTTPS_PROXY, value: {{ . | quote }} }
+- { name: https_proxy, value: {{ . | quote }} }
+{{- end }}
+- { name: NO_PROXY, value: {{ join "," $no | quote }} }
+- { name: no_proxy, value: {{ join "," $no | quote }} }
+{{- end }}
+{{- with $ctx.Values.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{/* Restricted-profile container settings for the agents that need no host access. */}}
+{{- define "xscaler-agent.restrictedContainer" -}}
+# Numeric, as the image's user (opampsupervisor, 10001): the kubelet cannot
+# verify runAsNonRoot against a user name.
+runAsUser: 10001
+runAsGroup: 10001
+runAsNonRoot: true
+allowPrivilegeEscalation: false
+capabilities: { drop: [ALL] }
+seccompProfile: { type: RuntimeDefault }
+{{- end -}}
+
+{{/*
+The OpenCost subchart's Service, named as its own opencost.fullname does.
+*/}}
+{{- define "xscaler-agent.opencostEndpoint" -}}
+{{- $oc := default dict (index .Values "opencost") -}}
+{{- $name := "" -}}
+{{- if $oc.fullnameOverride -}}
+{{- $name = $oc.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $base := default "opencost" $oc.nameOverride -}}
+{{- if contains $base .Release.Name -}}
+{{- $name = .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name = printf "%s-%s" .Release.Name $base | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- $port := dig "opencost" "exporter" "apiPort" 9003 $oc -}}
+{{- printf "%s.%s.svc.cluster.local:%v" $name .Release.Namespace $port -}}
+{{- end -}}
+

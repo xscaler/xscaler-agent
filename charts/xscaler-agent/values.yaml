@@ -14,6 +14,10 @@ image:
   repository: ghcr.io/xscaler/xscaler-collector
   tag: ""
   pullPolicy: IfNotPresent
+  # collector | legacy. Empty: legacy only when the repository ends in
+  # /xscaler-agent, so a mirror of the collector image under any name (an
+  # air-gapped registry) stays a collector image.
+  flavor: ""
 
 # Pull secrets for the image. The GHCR package is private on first publish, so
 # unless it's made public, reference a docker-registry Secret here, e.g.:
@@ -52,7 +56,20 @@ storageDir: /var/lib/opampsupervisor
 clusterName: ""
 
 instanceUid:
-  image: "alpine:3.20"
+  # Empty: the agent image itself runs the init step (one image to mirror).
+  image: ""
+
+# Egress through an HTTP(S) proxy: set on every agent container (the OpAMP
+# connection and every exporter honour them). In-cluster names, the API server
+# and each node's own IP are always added to NO_PROXY. OpenCost reads its own:
+# opencost.opencost.exporter.extraEnv (HTTPS_PROXY, NO_PROXY).
+proxy:
+  httpProxy: ""
+  httpsProxy: ""
+  noProxy: ""        # comma-separated, added to the defaults
+
+# More environment for every agent container: a list of EnvVar.
+extraEnv: []
 
 # ---- Node agent (DaemonSet): host metrics, container logs, kubelet stats ----
 nodeAgent:
@@ -82,6 +99,18 @@ nodeAgent:
     allowPrivilegeEscalation: false
   tolerations:
     - operator: Exists   # run on every node incl. control-plane/tainted
+  # Linux nodes only: the image is Linux-only, and tolerating every taint would
+  # otherwise put it on Windows nodes. Not on EKS Fargate or virtual-kubelet
+  # nodes (ACI, virtual nodes), which run no DaemonSets.
+  nodeSelector:
+    kubernetes.io/os: linux
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - { key: eks.amazonaws.com/compute-type, operator: NotIn, values: [fargate] }
+              - { key: type, operator: NotIn, values: [virtual-kubelet] }
   # Keep the node agent from being evicted under node pressure — a telemetry
   # DaemonSet should outlive the workloads it observes. Set e.g.
   # system-node-critical (a built-in PriorityClass) in production.
@@ -137,7 +166,8 @@ clusterAgent:
   # (kubernetes.io/arch=arm64:NoSchedule), which only keeps single-arch images
   # off them: every image this chart runs is built for amd64 and arm64, and on
   # an all-Arm cluster (t2a, c4a) nothing else would schedule it.
-  nodeSelector: {}
+  nodeSelector:
+    kubernetes.io/os: linux
   affinity: {}
   tolerations:
     - { key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule }
@@ -163,7 +193,8 @@ dbAgent:
   # (kubernetes.io/arch=arm64:NoSchedule), which only keeps single-arch images
   # off them: every image this chart runs is built for amd64 and arm64, and on
   # an all-Arm cluster (t2a, c4a) nothing else would schedule it.
-  nodeSelector: {}
+  nodeSelector:
+    kubernetes.io/os: linux
   affinity: {}
   tolerations:
     - { key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule }
@@ -234,6 +265,34 @@ kube-state-metrics:
   # GKE's Arm node taint, as for the cluster agent: the image is multi-arch.
   tolerations:
     - { key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule }
+  nodeSelector:
+    kubernetes.io/os: linux
+  # What it exports: the chart's defaults less secrets (names of every Secret
+  # leave the cluster otherwise, and its RBAC follows this list) and the
+  # high-churn, low-value leases, CSRs, webhook configs, volume attachments and
+  # endpoint slices.
+  collectors:
+    - configmaps
+    - cronjobs
+    - daemonsets
+    - deployments
+    - horizontalpodautoscalers
+    - ingresses
+    - jobs
+    - limitranges
+    - namespaces
+    - networkpolicies
+    - nodes
+    - persistentvolumeclaims
+    - persistentvolumes
+    - poddisruptionbudgets
+    - pods
+    - replicasets
+    - replicationcontrollers
+    - resourcequotas
+    - services
+    - statefulsets
+    - storageclasses
 
 # ---- OpenCost (subchart, on by default) --------------------------------------
 # What the cluster costs: each container's allocation and each node's and
@@ -259,6 +318,9 @@ kube-state-metrics:
 opencost:
   # Gates the dependency (Chart.yaml `condition`). Not an upstream key.
   enabled: true
+  # The exporter's writable /var/configs (opencost.exporter.extraVolumeMounts).
+  extraVolumes:
+    - { name: opencost-configs, emptyDir: {} }
   opencost:
     exporter:
       # The cluster's name in OpenCost's own API; the agent's metrics carry
@@ -269,9 +331,24 @@ opencost:
       resources:
         requests: { cpu: 10m, memory: 128Mi }
         limits: { memory: 1Gi }
+      # OpenCost keeps the cloud's price list (and its pricing settings) in
+      # /var/configs. The image has no such directory and its root filesystem
+      # is not writable, so without this mount the download fails ("mkdir
+      # /var/configs: permission denied") and every node and volume is priced
+      # at OpenCost's built-in defaults instead of the cloud's list prices.
+      extraVolumeMounts:
+        - { name: opencost-configs, mountPath: /var/configs }
+      # Restricted-profile settings (Pod Security Admission "restricted").
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }
+        seccompProfile: { type: RuntimeDefault }
     # GKE's Arm node taint, as for the cluster agent: the image is multi-arch.
     tolerations:
       - { key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule }
+    nodeSelector:
+      kubernetes.io/os: linux
     # Off: the agent ships the metrics; nothing needs OpenCost's UI or its
     # MCP server, and each is one more port open in the cluster.
     ui:
