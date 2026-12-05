@@ -115,6 +115,7 @@ COPY --from=collector --chmod=755 /out/xscaler-collector /usr/local/bin/xscaler-
 COPY --from=supervisor --chmod=755 /out/opampsupervisor /usr/local/bin/opampsupervisor
 # Supervisor configs written for the old images exec otelcol-contrib.
 RUN ln -s xscaler-collector /usr/local/bin/otelcol-contrib
-USER opampsupervisor
+# Numeric, so Kubernetes can verify runAsNonRoot (it cannot resolve a name).
+USER 10001:10001
 WORKDIR /home/opampsupervisor
 ENTRYPOINT ["opampsupervisor"]

@@ -98,6 +98,36 @@ jobs:
           IDENTITY=b/cluster; test "$(identity --set labels.cluster=a --set clusterName=b)" = 1
           IDENTITY=kubernetes/cluster; test "$(identity)" = 1
 
+      - name: Template (portable on any customer cluster)
+        run: |
+          out=$(helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci \
+            --set kube-state-metrics.enabled=true --set dbAgent.enabled=true \
+            --set proxy.httpsProxy=http://proxy.corp:3128)
+          # Linux nodes only, for all five workloads (Windows nodes would get Linux-only images).
+          test "$(grep -c 'kubernetes.io/os: linux' <<<"$out")" = 5
+          # The node agent stays off Fargate and virtual-kubelet nodes, which run no DaemonSets.
+          grep -q 'eks.amazonaws.com/compute-type' <<<"$out"
+          # No image outside the agent's own registry for the init step (Docker Hub, EOL Alpine).
+          if grep -q 'image: "alpine' <<<"$out"; then echo "init step still pulls alpine" >&2; exit 1; fi
+          # Node agents report their IP, so agent-api can address the kubelet on IPv4 and IPv6.
+          grep -q 'k8s.node.ip: "${env:K8S_NODE_IP}"' <<<"$out"
+          # The cluster agent reports this release's OpenCost, so only it is scraped.
+          grep -q 'opencost_endpoint: "ci-opencost.default.svc.cluster.local:9003"' <<<"$out"
+          # Never two cluster agents at once: no surge on rollout.
+          grep -A3 'type: RollingUpdate' <<<"$out" | grep -q 'maxSurge: 0'
+          # The proxy reaches every agent, with in-cluster names and the node itself kept direct.
+          test "$(grep -c 'name: HTTPS_PROXY' <<<"$out")" = 3
+          grep -q 'NO_PROXY, value: ".svc,.cluster.local,localhost,127.0.0.1,::1,kubernetes.default.svc,$(K8S_NODE_IP)"' <<<"$out"
+          # kube-state-metrics never reads Secrets.
+          if grep -A40 'kind: ClusterRole' <<<"$out" | grep -q -- '- secrets'; then echo "KSM can read secrets" >&2; exit 1; fi
+          # A mirrored collector image under another name stays a collector image.
+          helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci --set image.repository=registry.corp/mirror/agent \
+            | grep -q 'executable: /usr/local/bin/xscaler-collector'
+          # A second cluster agent would double every cluster metric.
+          if helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci --set clusterAgent.replicas=2 >/dev/null 2>&1; then
+            echo "expected clusterAgent.replicas=2 to fail" >&2; exit 1
+          fi
+
       - name: Template (Deployments tolerate GKE's Arm node taint)
         run: |
           out=$(helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci \

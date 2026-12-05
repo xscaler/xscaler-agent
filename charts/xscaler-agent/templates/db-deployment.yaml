@@ -68,6 +68,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            {{- include "xscaler-agent.proxyEnv" (dict "ctx" .) | nindent 12 }}
+          securityContext:
+            {{- include "xscaler-agent.restrictedContainer" . | nindent 12 }}
           resources:
             {{- toYaml .Values.dbAgent.resources | nindent 12 }}
           volumeMounts:

@@ -7,7 +7,19 @@ metadata:
     {{- include "xscaler-agent.labels" . | nindent 4 }}
     app.kubernetes.io/component: {{ .Values.clusterAgent.name }}
 spec:
-  replicas: {{ .Values.clusterAgent.replicas }}
+  {{- if gt (int .Values.clusterAgent.replicas) 1 }}
+  {{- fail "clusterAgent.replicas must be 1: its OpAMP identity is \"<cluster>/cluster\", so a second pod would report every cluster metric and event twice" }}
+  {{- end }}
+  replicas: 1
+  # No overlap: two pods would share the identity above and double-report
+  # while a rollout runs them side by side. maxSurge 0 stops the old pod before
+  # the new one starts. (Not type Recreate: Deployments from older charts carry
+  # rollingUpdate defaults, and server-side apply cannot change the type.)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
@@ -57,6 +69,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            {{- include "xscaler-agent.proxyEnv" (dict "ctx" .) | nindent 12 }}
+          securityContext:
+            {{- include "xscaler-agent.restrictedContainer" . | nindent 12 }}
           resources:
             {{- toYaml .Values.clusterAgent.resources | nindent 12 }}
           volumeMounts:

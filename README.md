@@ -407,6 +407,39 @@ cluster (t2a, c4a) nothing would schedule them otherwise. The node agent
 tolerates every taint. `clusterAgent` and `dbAgent` also take `nodeSelector`
 and `affinity`.
 
+Every workload runs on Linux nodes only (`kubernetes.io/os: linux`), and the
+node agent stays off EKS Fargate and virtual-kubelet nodes (ACI, AKS virtual
+nodes), which run no DaemonSets. The cluster agent never runs two pods at
+once (no surge on rollout, and `clusterAgent.replicas` must be 1): two would
+share one OpAMP identity and report every cluster metric twice.
+
+### IPv4, IPv6 and dual-stack
+
+Node agents report their node's IP (`k8s.node.ip`, from `status.hostIP`).
+agent-api writes each node agent's kubelet endpoint in that address's form:
+`https://[ip]:10250` for IPv6, `https://ip:10250` for IPv4. No single literal
+form parses on both. On IPv6-only clusters, use chart 0.12.0 or later: older
+charts report no IP and get the IPv4 form.
+
+### Proxies and private registries
+
+```yaml
+proxy:
+  httpsProxy: http://proxy.corp:3128
+  noProxy: 10.0.0.0/8          # added to in-cluster names and each node's own IP
+opencost:
+  opencost:
+    exporter:
+      extraEnv: { HTTPS_PROXY: http://proxy.corp:3128, NO_PROXY: ".svc,.cluster.local" }
+```
+
+Every agent container gets the proxy settings; OpenCost reads its own.
+
+The init step runs the agent image itself, so one image covers the agents.
+To use a mirror, set `image.repository` (and `image.flavor: collector` if the
+mirror's name does not say which), `imagePullSecrets`,
+`kube-state-metrics.image.registry` and `opencost.opencost.exporter.image.registry`.
+
 ### Hosts: packages and MSI
 
 Each release publishes `xscaler-collector` as deb and rpm packages, Windows

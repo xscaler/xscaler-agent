@@ -34,6 +34,14 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       {{- end }}
       {{- end }}
+      {{- with .Values.nodeAgent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeAgent.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       tolerations:
         {{- toYaml .Values.nodeAgent.tolerations | nindent 8 }}
       initContainers:
@@ -96,6 +104,7 @@ spec:
             - name: OTEL_EBPF_KUBE_CLUSTER_NAME
               value: {{ .Values.nodeAgent.ebpf.clusterName | default (include "xscaler-agent.clusterName" .) | quote }}
             {{- end }}
+            {{- include "xscaler-agent.proxyEnv" (dict "ctx" . "node" true) | nindent 12 }}
           {{- $res := .Values.nodeAgent.resources }}
           {{- if and .Values.nodeAgent.ebpf.enabled .Values.nodeAgent.ebpf.resources }}
           {{- $res = .Values.nodeAgent.ebpf.resources }}
