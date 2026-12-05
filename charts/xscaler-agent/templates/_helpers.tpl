@@ -170,7 +170,7 @@ agent:
       role: {{ $role | quote }}
       # The cluster this agent runs in, for agent-api's inventory and so pushed
       # configs can be matched per cluster.
-      k8s.cluster.name: {{ default "kubernetes" $ctx.Values.clusterName | quote }}
+      k8s.cluster.name: {{ include "xscaler-agent.clusterName" $ctx | quote }}
       agent_name: {{ printf "%s-%s" (include "xscaler-agent.fullname" $ctx) $role | quote }}
       {{- range $k, $v := $ctx.Values.labels }}
       {{ $k }}: {{ $v | quote }}
@@ -224,7 +224,7 @@ echo "derived OpAMP instance_uid=$uid identity=$XSCALER_AGENT_IDENTITY"
 {{- define "xscaler-agent.identityInit" -}}
 {{- $ctx := .ctx -}}
 {{- $role := .role -}}
-{{- $cluster := default "kubernetes" $ctx.Values.clusterName -}}
+{{- $cluster := include "xscaler-agent.clusterName" $ctx -}}
 - name: derive-instance-uid
   image: {{ $ctx.Values.instanceUid.image | quote }}
   imagePullPolicy: {{ $ctx.Values.image.pullPolicy }}
@@ -251,4 +251,14 @@ echo "derived OpAMP instance_uid=$uid identity=$XSCALER_AGENT_IDENTITY"
     {{- end }}
   volumeMounts:
     - { name: storage, mountPath: {{ $ctx.Values.storageDir | quote }} }
+{{- end -}}
+
+{{/*
+The cluster's name: clusterName, else the `cluster` label (what the portal's
+Connect cluster sets), else "kubernetes". It is part of every agent's OpAMP
+identity ("<cluster>/<role>", "<cluster>/<node>"), so two clusters left at
+"kubernetes" in one organization would share their agents' identities.
+*/}}
+{{- define "xscaler-agent.clusterName" -}}
+{{- .Values.clusterName | default (get (default dict .Values.labels) "cluster") | default "kubernetes" -}}
 {{- end -}}

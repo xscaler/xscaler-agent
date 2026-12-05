@@ -33,6 +33,18 @@ spec:
       {{- with .Values.dbAgent.priorityClassName }}
       priorityClassName: {{ . }}
       {{- end }}
+      {{- with .Values.dbAgent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.dbAgent.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.dbAgent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- if $creds }}
       # Secret files are root-owned; group 10001 (the image's opampsupervisor
       # group) lets the collector read them at mode 0440 and nothing else can.

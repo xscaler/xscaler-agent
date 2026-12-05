@@ -87,6 +87,21 @@ jobs:
             exit 1
           fi
 
+      - name: Template (cluster name in agent identities)
+        run: |
+          identity() { helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci "$@" | grep -A1 'name: XSCALER_AGENT_IDENTITY' | grep -c "value: \"$IDENTITY\""; }
+          # The cluster label (what Connect cluster sets) names the cluster; clusterName overrides it.
+          IDENTITY=a/cluster; test "$(identity --set labels.cluster=a)" = 1
+          IDENTITY=b/cluster; test "$(identity --set labels.cluster=a --set clusterName=b)" = 1
+          IDENTITY=kubernetes/cluster; test "$(identity)" = 1
+
+      - name: Template (Deployments tolerate GKE's Arm node taint)
+        run: |
+          out=$(helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci \
+            --set kube-state-metrics.enabled=true --set dbAgent.enabled=true)
+          # cluster agent, db agent, kube-state-metrics and OpenCost: one toleration each.
+          test "$(grep -c 'key: kubernetes.io/arch' <<<"$out")" = 4
+
   actions:
     runs-on: ubuntu-24.04
     steps:
