@@ -110,6 +110,7 @@ jobs:
           # No image outside the agent's own registry for the init step (Docker Hub, EOL Alpine).
           if grep -q 'image: "alpine' <<<"$out"; then echo "init step still pulls alpine" >&2; exit 1; fi
           # Node agents report their IP, so agent-api can address the kubelet on IPv4 and IPv6.
+          # shellcheck disable=SC2016  # the literal text the chart renders, not an expansion
           grep -q 'k8s.node.ip: "${env:K8S_NODE_IP}"' <<<"$out"
           # The cluster agent reports this release's OpenCost, so only it is scraped.
           grep -q 'opencost_endpoint: "ci-opencost.default.svc.cluster.local:9003"' <<<"$out"
@@ -117,6 +118,7 @@ jobs:
           grep -A3 'type: RollingUpdate' <<<"$out" | grep -q 'maxSurge: 0'
           # The proxy reaches every agent, with in-cluster names and the node itself kept direct.
           test "$(grep -c 'name: HTTPS_PROXY' <<<"$out")" = 3
+          # shellcheck disable=SC2016  # the literal text the chart renders, not an expansion
           grep -q 'NO_PROXY, value: ".svc,.cluster.local,localhost,127.0.0.1,::1,kubernetes.default.svc,$(K8S_NODE_IP)"' <<<"$out"
           # kube-state-metrics never reads Secrets.
           if grep -A40 'kind: ClusterRole' <<<"$out" | grep -q -- '- secrets'; then echo "KSM can read secrets" >&2; exit 1; fi
