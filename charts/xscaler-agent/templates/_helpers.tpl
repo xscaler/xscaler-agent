@@ -100,7 +100,7 @@ since a parent template can't call a subchart's defines.
 
 {{/*
 dbAgent.credentials, validated and defaulted, as a YAML list of
-{name, secretName, key}. A name becomes a volume name and a path segment, so
+{name, secretName, key, files}. A name becomes a volume name and a path segment, so
 it must be a DNS label short enough for "db-cred-<name>" (63 chars), and
 unique. Read back with fromYamlArray.
 */}}
@@ -117,7 +117,10 @@ unique. Read back with fromYamlArray.
 {{- end -}}
 {{- $_ := set $seen $name true -}}
 {{- $secret := toString (required (printf "dbAgent.credentials[%d].secretName is required" $i) $c.secretName) -}}
-{{- $out = append $out (dict "name" $name "secretName" $secret "key" (toString ($c.key | default "password"))) -}}
+{{- if and (hasKey $c "files") (not (kindIs "bool" $c.files)) -}}
+{{- fail (printf "dbAgent.credentials[%d].files: true or false" $i) -}}
+{{- end -}}
+{{- $out = append $out (dict "name" $name "secretName" $secret "key" (toString ($c.key | default "password")) "files" (eq $c.files true)) -}}
 {{- end -}}
 {{- toYaml $out -}}
 {{- end -}}
@@ -213,13 +216,23 @@ agent:
       {{- end }}
       {{- if eq $role $ctx.Values.dbAgent.name }}
       {{- $names := list }}
+      {{- $files := list }}
       {{- range (include "xscaler-agent.dbCredentials" $ctx | fromYamlArray) }}
       {{- $names = append $names .name }}
+      {{- if .files }}{{ $files = append $files .name }}{{ end }}
       {{- end }}
       {{- if $names }}
       # The credentials mounted at /etc/xscaler/db/<name>/password, so the
       # portal can offer them for a database this agent monitors. Names only.
       db_credentials: {{ join "," $names | quote }}
+      # Each password also percent-encoded, at
+      # /etc/xscaler/db-url/<name>/password-url, for a connection string.
+      db_password_url: "true"
+      {{- end }}
+      {{- if $files }}
+      # The credentials with every file of their Secret mounted (files: true),
+      # such as an Oracle wallet, which a pushed config can point a driver at.
+      db_credential_files: {{ join "," $files | quote }}
       {{- end }}
       {{- end }}
 
@@ -235,15 +248,47 @@ printf 'instance_id: %s\n' "$uid" > "$STORAGE_DIR/persistent_state.yaml"
 echo "derived OpAMP instance_uid=$uid identity=$XSCALER_AGENT_IDENTITY"
 {{- end -}}
 
+{{/*
+Percent-encodes each mounted database password (RFC 3986: every byte but
+A-Z a-z 0-9 - . _ ~) into /etc/xscaler/db-url/<name>/password-url, for a
+connection string that carries it (Oracle's, with TLS or as SYSDG). A
+credential without a password (a wallet alone) gets none. Trailing newlines
+are dropped, as the collector's file provider reads the password.
+*/}}
+{{- define "xscaler-agent.dbPasswordUrlScript" -}}
+set -eu
+for dir in /etc/xscaler/db/*/; do
+  [ -f "${dir}password" ] || continue
+  name=$(basename "$dir")
+  mkdir -p "/etc/xscaler/db-url/$name"
+  printf '%s' "$(cat "${dir}password")" | od -An -v -tx1 | tr -s ' \n' '\n\n' | while read -r h; do
+    [ -n "$h" ] || continue
+    case "$h" in
+      3[0-9]|4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a]|2d|2e|5f|7e) printf "\\$(printf '%03o' "0x$h")" ;;
+      *) printf '%%%s' "$(printf '%s' "$h" | tr 'a-f' 'A-F')" ;;
+    esac
+  done > "/etc/xscaler/db-url/$name/password-url"
+  chmod 0400 "/etc/xscaler/db-url/$name/password-url"
+  echo "encoded the password of $name"
+done
+{{- end -}}
+
+{{/*
+The image init steps run their shell scripts in: the agent image itself
+(Alpine, with sh, sha256sum, sed and od), so they need no second registry: no
+Docker Hub, and one image to mirror. Legacy images may lack a shell, so they
+keep a separate one.
+*/}}
+{{- define "xscaler-agent.shellImage" -}}
+{{- .Values.instanceUid.image | default (ternary (include "xscaler-agent.clusterImage" .) "alpine:3.21" (eq (include "xscaler-agent.collectorImage" .) "true")) -}}
+{{- end -}}
+
 {{- define "xscaler-agent.identityInit" -}}
 {{- $ctx := .ctx -}}
 {{- $role := .role -}}
 {{- $cluster := include "xscaler-agent.clusterName" $ctx -}}
 - name: derive-instance-uid
-  {{- /* The agent image itself (Alpine, with sh, sha256sum and sed), so the
-  init step needs no second registry: no Docker Hub, and one image to mirror.
-  Legacy images may lack a shell, so they keep a separate one. */}}
-  image: {{ $ctx.Values.instanceUid.image | default (ternary (include "xscaler-agent.clusterImage" $ctx) "alpine:3.21" (eq (include "xscaler-agent.collectorImage" $ctx) "true")) | quote }}
+  image: {{ include "xscaler-agent.shellImage" $ctx | quote }}
   imagePullPolicy: {{ $ctx.Values.image.pullPolicy }}
   securityContext:
     runAsUser: 10001

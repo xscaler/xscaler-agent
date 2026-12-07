@@ -53,6 +53,24 @@ spec:
       {{- end }}
       initContainers:
         {{- include "xscaler-agent.identityInit" (dict "ctx" . "role" .Values.dbAgent.name "nodeScoped" false) | nindent 8 }}
+        {{- if $creds }}
+        # Each password percent-encoded for a connection string, into memory
+        # (dbPasswordUrlScript). In the agent image, as the identity step.
+        - name: db-password-url
+          image: {{ include "xscaler-agent.shellImage" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- include "xscaler-agent.restrictedContainer" . | nindent 12 }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              {{- include "xscaler-agent.dbPasswordUrlScript" . | nindent 14 }}
+          volumeMounts:
+            - { name: db-url, mountPath: /etc/xscaler/db-url }
+            {{- range $creds }}
+            - { name: db-cred-{{ .name }}, mountPath: /etc/xscaler/db/{{ .name }}, readOnly: true }
+            {{- end }}
+        {{- end }}
       containers:
         - name: supervisor
           image: {{ include "xscaler-agent.clusterImage" . | quote }}
@@ -79,6 +97,9 @@ spec:
             {{- range $creds }}
             - { name: db-cred-{{ .name }}, mountPath: /etc/xscaler/db/{{ .name }}, readOnly: true }
             {{- end }}
+            {{- if $creds }}
+            - { name: db-url, mountPath: /etc/xscaler/db-url, readOnly: true }
+            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -87,10 +108,27 @@ spec:
           emptyDir: {}
         {{- range $creds }}
         - name: db-cred-{{ .name }}
+          {{- if .files }}
+          # Every key of the Secret as a file (an Oracle wallet's cwallet.sso
+          # and the rest), and the password key as "password" too.
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret: { name: {{ .secretName }} }
+              {{- if ne .key "password" }}
+              - secret: { name: {{ .secretName }}, items: [{ key: {{ .key | quote }}, path: password }] }
+              {{- end }}
+          {{- else }}
           secret:
             secretName: {{ .secretName }}
             defaultMode: 0440
             items:
               - { key: {{ .key | quote }}, path: password }
+          {{- end }}
+        {{- end }}
+        {{- if $creds }}
+        # The encoded passwords: in memory, never on the node's disk.
+        - name: db-url
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
         {{- end }}
 {{- end }}
