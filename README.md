@@ -340,6 +340,7 @@ capabilities:
 
 agent:
   executable: /usr/local/bin/otelcol-contrib
+  config_apply_timeout: 30s
   description:
     identifying_attributes:
       service.name: io.opentelemetry.collector

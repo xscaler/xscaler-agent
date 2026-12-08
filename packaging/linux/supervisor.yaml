@@ -20,6 +20,12 @@ capabilities:
 
 agent:
   executable: /usr/bin/xscaler-collector
+  # How long a pushed config has to start healthy. The supervisor decides
+  # when this ends: healthy then is applied, else failed (a status only:
+  # automatic rollback is off). So a rollout shows applying this long. The
+  # default 5s is about a database agent's restart, when each receiver
+  # connects to its database again, and working configs were reported failed.
+  config_apply_timeout: 30s
   description:
     identifying_attributes:
       service.name: io.opentelemetry.collector
