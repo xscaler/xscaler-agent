@@ -130,6 +130,48 @@ jobs:
             echo "expected clusterAgent.replicas=2 to fail" >&2; exit 1
           fi
 
+      - name: Template (database credentials, encoded passwords and files)
+        run: |
+          creds=(--set enrollmentToken=xse_ci --set dbAgent.enabled=true
+            --set 'dbAgent.credentials[0].name=cart-db' --set 'dbAgent.credentials[0].secretName=cart-db-monitor'
+            --set 'dbAgent.credentials[1].name=orders-wallet' --set 'dbAgent.credentials[1].secretName=orders-wallet' --set 'dbAgent.credentials[1].files=true'
+            --set 'dbAgent.credentials[2].name=orcl' --set 'dbAgent.credentials[2].secretName=orcl-monitor' --set 'dbAgent.credentials[2].key=pw' --set 'dbAgent.credentials[2].files=true')
+          out=$(helm template ci charts/xscaler-agent "${creds[@]}")
+          # A password alone: its one key, as before.
+          grep -A5 'name: db-cred-cart-db$' <<<"$out" | grep -q '{ key: "password", path: password }'
+          # files: every key of the Secret, and a differently named password key as "password" too.
+          grep -A6 'name: db-cred-orders-wallet$' <<<"$out" | grep -q -- '- secret: { name: orders-wallet }'
+          grep -A7 'name: db-cred-orcl$' <<<"$out" | grep -q 'items: \[{ key: "pw", path: password }\]'
+          # Each password percent-encoded at the pod's start, in memory, readable by the agent only.
+          grep -q 'name: db-password-url' <<<"$out"
+          grep -q 'emptyDir: { medium: Memory, sizeLimit: 1Mi }' <<<"$out"
+          grep -q '{ name: db-url, mountPath: /etc/xscaler/db-url, readOnly: true }' <<<"$out"
+          # The portal learns what it may use.
+          grep -q 'db_credentials: "cart-db,orders-wallet,orcl"' <<<"$out"
+          grep -q 'db_password_url: "true"' <<<"$out"
+          grep -q 'db_credential_files: "orders-wallet,orcl"' <<<"$out"
+          # No credentials, no init step or labels.
+          out=$(helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci --set dbAgent.enabled=true)
+          if grep -qE 'db-password-url|db_password_url' <<<"$out"; then echo "encoding without credentials" >&2; exit 1; fi
+          # files must be a boolean.
+          if helm template ci charts/xscaler-agent "${creds[@]}" --set-string 'dbAgent.credentials[1].files=yes' >/dev/null 2>&1; then
+            echo "expected files=yes to fail" >&2; exit 1
+          fi
+          # The encoding itself, in a shell, against Python's: reserved, shell and non-ASCII characters, a trailing newline.
+          script=$(awk '/- name: db-password-url/{f=1} f&&/- \|/{g=1;next} g&&/volumeMounts:/{exit} g{sub(/^ {14}/,"");print}' <<<"$(helm template ci charts/xscaler-agent "${creds[@]}")")
+          root=$(mktemp -d); mkdir -p "$root/db/a" "$root/db/b" "$root/db/w" "$root/db-url"
+          # shellcheck disable=SC2016  # a literal password with shell characters in it, on purpose
+          printf '%s' 'p@ss/w#rd%:é 1$(x)"`;&|<>{}~._-' > "$root/db/a/password"
+          printf '%s\n' '@start' > "$root/db/b/password"
+          printf 'wallet' > "$root/db/w/cwallet.sso"
+          sh <<<"${script//\/etc\/xscaler/$root}"
+          for n in a b; do
+            # shellcheck disable=SC2016  # a Python program, not a shell expansion
+            want=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(open(sys.argv[1],"rb").read().rstrip(b"\n"),safe="-._~"))' "$root/db/$n/password")
+            test "$(cat "$root/db-url/$n/password-url")" = "$want"
+          done
+          test ! -e "$root/db-url/w"
+
       - name: Template (Deployments tolerate GKE's Arm node taint)
         run: |
           out=$(helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci \

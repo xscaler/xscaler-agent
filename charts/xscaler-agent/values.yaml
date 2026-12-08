@@ -201,13 +201,22 @@ dbAgent:
   # Database passwords kept in this cluster instead of in xscaler. Each entry
   # mounts one key of an existing Secret read-only at
   #   /etc/xscaler/db/<name>/password
-  # which a pushed config reads as ${file:/etc/xscaler/db/<name>/password}.
-  # The agent reports the names (db_credentials label) so the portal can offer
-  # them. Passwords stored in xscaler instead need nothing here.
+  # which a pushed config reads as ${file:/etc/xscaler/db/<name>/password},
+  # and the same password percent-encoded, for a connection string, at
+  #   /etc/xscaler/db-url/<name>/password-url
+  # (written at the pod's start: after rotating a password, restart the db
+  # agent). With files: true every key of the Secret is mounted as a file
+  # there as well, such as an Oracle wallet (cwallet.sso), and a Secret
+  # without the password key is allowed. The agent reports the names
+  # (db_credentials, db_credential_files labels) so the portal can offer them.
+  # Passwords stored in xscaler instead need nothing here.
   #   credentials:
   #     - name: cart-db              # lowercase letters, digits and '-'
   #       secretName: cart-db-monitor
   #       key: password              # optional, default "password"
+  #     - name: orders-wallet        # an Oracle wallet:
+  #       secretName: orders-wallet  #   kubectl create secret generic orders-wallet --from-file=cwallet.sso
+  #       files: true
   credentials: []
 
 # RBAC needed by the usual k8s receivers (kubeletstats, k8s_cluster,
