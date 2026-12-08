@@ -130,7 +130,7 @@ jobs:
             echo "expected clusterAgent.replicas=2 to fail" >&2; exit 1
           fi
 
-      - name: Template (database credentials: passwords, encoded passwords, files)
+      - name: Template (database credentials, encoded passwords and files)
         run: |
           creds=(--set enrollmentToken=xse_ci --set dbAgent.enabled=true
             --set 'dbAgent.credentials[0].name=cart-db' --set 'dbAgent.credentials[0].secretName=cart-db-monitor'
@@ -160,11 +160,13 @@ jobs:
           # The encoding itself, in a shell, against Python's: reserved, shell and non-ASCII characters, a trailing newline.
           script=$(awk '/- name: db-password-url/{f=1} f&&/- \|/{g=1;next} g&&/volumeMounts:/{exit} g{sub(/^ {14}/,"");print}' <<<"$(helm template ci charts/xscaler-agent "${creds[@]}")")
           root=$(mktemp -d); mkdir -p "$root/db/a" "$root/db/b" "$root/db/w" "$root/db-url"
+          # shellcheck disable=SC2016  # a literal password with shell characters in it, on purpose
           printf '%s' 'p@ss/w#rd%:é 1$(x)"`;&|<>{}~._-' > "$root/db/a/password"
           printf '%s\n' '@start' > "$root/db/b/password"
           printf 'wallet' > "$root/db/w/cwallet.sso"
-          sed "s#/etc/xscaler#$root#g" <<<"$script" | sh
+          sh <<<"${script//\/etc\/xscaler/$root}"
           for n in a b; do
+            # shellcheck disable=SC2016  # a Python program, not a shell expansion
             want=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(open(sys.argv[1],"rb").read().rstrip(b"\n"),safe="-._~"))' "$root/db/$n/password")
             test "$(cat "$root/db-url/$n/password-url")" = "$want"
           done
