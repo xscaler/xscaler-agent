@@ -11,6 +11,8 @@ spec:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
       app.kubernetes.io/component: {{ .Values.nodeAgent.name }}
+  updateStrategy:
+    {{- include "xscaler-agent.nodeUpdateStrategy" . | nindent 4 }}
   template:
     metadata:
       annotations:
@@ -24,7 +26,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.nodeAgent.priorityClassName }}
+      {{- with include "xscaler-agent.nodePriorityClassName" . }}
       priorityClassName: {{ . }}
       {{- end }}
       {{- if .Values.nodeAgent.ebpf.enabled }}

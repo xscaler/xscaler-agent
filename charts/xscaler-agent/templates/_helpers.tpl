@@ -396,3 +396,42 @@ The OpenCost subchart's Service, named as its own opencost.fullname does.
 {{- printf "%s.%s.svc.cluster.local:%v" $name .Release.Namespace $port -}}
 {{- end -}}
 
+
+{{/*
+The node agent's PriorityClass: one named in priorityClassName, else the one
+this chart creates, else none.
+*/}}
+{{- define "xscaler-agent.nodePriorityClassName" -}}
+{{- if .Values.nodeAgent.priorityClassName -}}
+{{- .Values.nodeAgent.priorityClassName -}}
+{{- else if .Values.nodeAgent.priorityClass.create -}}
+{{- include "xscaler-agent.fullname" . }}-{{ .Values.nodeAgent.name -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+How the node agent rolls out. A new pod starts beside the old one and the old
+one goes only once the new one runs, so a node whose new pod cannot be placed
+keeps its old agent rather than losing it. A pod bound to host ports (hostPort
+traces, or the host network) cannot share its node with a second copy, so it
+is replaced in place instead, one node at a time. nodeAgent.updateStrategy, when
+set, is used as given.
+*/}}
+{{- define "xscaler-agent.nodeUpdateStrategy" -}}
+{{- $traces := .Values.nodeAgent.traces | default dict -}}
+{{- $hostPorts := and $traces.enabled (eq ($traces.expose | default "service") "hostPort") -}}
+{{- $hostNet := and .Values.nodeAgent.ebpf.enabled .Values.nodeAgent.ebpf.hostNetwork -}}
+{{- if .Values.nodeAgent.updateStrategy -}}
+{{- toYaml .Values.nodeAgent.updateStrategy -}}
+{{- else if or $hostPorts $hostNet -}}
+type: RollingUpdate
+rollingUpdate:
+  maxUnavailable: 1
+  maxSurge: 0
+{{- else -}}
+type: RollingUpdate
+rollingUpdate:
+  maxUnavailable: 0
+  maxSurge: "10%"
+{{- end -}}
+{{- end -}}
