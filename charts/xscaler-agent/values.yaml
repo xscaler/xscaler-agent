@@ -111,10 +111,30 @@ nodeAgent:
           - matchExpressions:
               - { key: eks.amazonaws.com/compute-type, operator: NotIn, values: [fargate] }
               - { key: type, operator: NotIn, values: [virtual-kubelet] }
-  # Keep the node agent from being evicted under node pressure — a telemetry
-  # DaemonSet should outlive the workloads it observes. Set e.g.
-  # system-node-critical (a built-in PriorityClass) in production.
+  # The node agent's priority. A DaemonSet pod belongs to one node: when that
+  # node is full it has nowhere else to go, so without a priority above the
+  # workloads' it stays Pending and the node goes unobserved. The chart creates
+  # a PriorityClass for it (value 1000000: above ordinary workloads at 0, far
+  # below the system classes at 2000000000). With PreemptLowerPriority the
+  # scheduler makes room on a full node by evicting a lower-priority pod, which
+  # is rescheduled elsewhere; set Never to only queue ahead of other pods and
+  # never evict one. Under node pressure the kubelet also evicts ordinary
+  # workloads before the agent.
+  priorityClass:
+    create: true
+    value: 1000000
+    preemptionPolicy: PreemptLowerPriority
+  # An existing PriorityClass to use instead of creating one. Clusters that
+  # limit the built-in system-node-critical class to kube-system (GKE does)
+  # reject it in any other namespace.
   priorityClassName: ""
+  # How the DaemonSet rolls out. Empty: each node starts its new pod beside the
+  # old one (maxSurge 10%, maxUnavailable 0), and the old one goes only once
+  # the new one runs, so a node never loses its agent to an upgrade; with
+  # hostPort traces or the eBPF host network, where two pods cannot share a
+  # node's ports, one node at a time is replaced in place instead. A value here
+  # (a DaemonSetUpdateStrategy) is used as given.
+  updateStrategy: {}
   # ---- eBPF (OBI) zero-code network + application instrumentation ------------
   # OBI is in every xscaler-collector build, so this only turns it on: it grants
   # the DaemonSet the elevated kernel privileges eBPF needs. On the legacy
@@ -135,8 +155,10 @@ nodeAgent:
     # PID->pod->namespace correlation so `discovery.instrument: [{k8s_namespace}]`
     # selectors match; also stamps k8s.cluster.name on spans/metrics.
     clusterName: ""
+    # Measured over a week on a busy 7-node cluster: about 70m CPU (peak 100m)
+    # and 500-710Mi memory per node.
     resources:
-      requests: { cpu: 200m, memory: 512Mi }
+      requests: { cpu: 100m, memory: 640Mi }
       limits: { memory: 1Gi }
   # ---- Traces intake (OTLP receiver reachability) ----------------------------
   # The traces `otlp` receiver + pipeline itself is a pushed OpAMP config, not

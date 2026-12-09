@@ -40,6 +40,25 @@ jobs:
             --set nodeAgent.ebpf.enabled=true \
             --set nodeAgent.traces.enabled=true >/dev/null
 
+      - name: Template (node agent rollout and priority)
+        run: |
+          # The node agent's DaemonSet alone, out of the rendered manifests.
+          ds() { awk '/^---/{if(k)print d; d=""; k=0} {d=d"\n"$0} /^kind: DaemonSet$/{k=1} END{if(k)print d}'; }
+          t() { helm template ci charts/xscaler-agent --set enrollmentToken=xse_ci "$@"; }
+          # A new pod starts beside the old one, at a priority of its own.
+          out=$(t)
+          grep -q 'maxSurge: "10%"' <<<"$(ds <<<"$out")"
+          grep -q 'maxUnavailable: 0' <<<"$(ds <<<"$out")"
+          grep -q 'priorityClassName: ci-xscaler-agent-node' <<<"$(ds <<<"$out")"
+          grep -q 'kind: PriorityClass' <<<"$out"
+          # Host ports cannot be shared, so those pods are replaced in place.
+          grep -q 'maxSurge: 0' <<<"$(t --set nodeAgent.traces.enabled=true --set nodeAgent.traces.expose=hostPort | ds)"
+          grep -q 'maxSurge: 0' <<<"$(t --set nodeAgent.ebpf.enabled=true --set nodeAgent.ebpf.hostNetwork=true | ds)"
+          # A named class replaces the chart's own.
+          out=$(t --set nodeAgent.priorityClassName=agents-high)
+          grep -q 'priorityClassName: agents-high' <<<"$(ds <<<"$out")"
+          if grep -q 'kind: PriorityClass' <<<"$out"; then echo "expected no PriorityClass" >&2; exit 1; fi
+
       - name: Template (database agent)
         run: |
           out=$(helm template ci charts/xscaler-agent \

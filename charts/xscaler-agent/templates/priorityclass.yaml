@@ -1,0 +1,13 @@
+{{- if and .Values.nodeAgent.enabled .Values.nodeAgent.priorityClass.create (not .Values.nodeAgent.priorityClassName) }}
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ include "xscaler-agent.fullname" . }}-{{ .Values.nodeAgent.name }}
+  labels:
+    {{- include "xscaler-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ .Values.nodeAgent.name }}
+value: {{ .Values.nodeAgent.priorityClass.value | int }}
+preemptionPolicy: {{ .Values.nodeAgent.priorityClass.preemptionPolicy }}
+globalDefault: false
+description: "The xscaler node agent: one per node, scheduled ahead of ordinary workloads."
+{{- end }}
